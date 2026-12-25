@@ -2,6 +2,7 @@
 
 import csv
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from demo import fixture, run_demo
 from materials import transfer
 
 HERE = Path(__file__).resolve().parent
@@ -25,18 +27,51 @@ class Demo(unittest.TestCase):
         self.profile = self.root / "profile.json"
         self.cfg = json.loads((HERE.parent / "assets/example.json").read_text(encoding="utf8"))
         self.profile.write_text(json.dumps(self.cfg), encoding="utf8")
-        (src / "sample.udsmesh").write_bytes(b"XML tests only")
-        actors = "".join(
-            f'''<ActorMesh name="sensor{i}" label="Sensor_{code}">
-            <Transform tx="{i}" ty="0" tz="0"/><mesh name="mesh"/></ActorMesh>
-            <MetaData reference="Actor.sensor{i}"><KeyValueProperty name="AssetID" val="{code}"/></MetaData>'''
-            for i, code in enumerate(["AX", "BY", "CZ"])
+        self.xml = fixture(self.scene)
+
+    def test_demo(self):
+        demo = run_demo()
+        self.assertEqual(demo["verified_ids"], ["AX", "BY", "CZ"])
+        self.assertTrue(demo["duplicate_blocked"])
+        self.assertFalse(demo["ue_imported"])
+
+    def test_scope(self):
+        self.cfg["id"].update(label_regex="Sensor_(AX|BY)", count=2, expected=["AX", "BY"])
+        self.profile.write_text(json.dumps(self.cfg), encoding="utf8")
+        info = json.loads(self.call("validate"))
+        self.assertEqual((info["ids"], info["verified_ids"]), (3, 2))
+
+    def test_unknown_replacement(self):
+        self.scene.write_text(self.xml.replace("BY", "DX"), encoding="utf8")
+        self.call("validate", error="1 missing, 1 unexpected")
+
+    def test_invalid_regex(self):
+        self.cfg["id"]["label_regex"] = "("
+        self.profile.write_text(json.dumps(self.cfg), encoding="utf8")
+        self.call("validate", error="Invalid id.label_regex")
+
+    def test_partial_configuration(self):
+        self.profile.write_text('{"id":{}}', encoding="utf8")
+        self.call("validate", error="Set id.key")
+
+    def test_leading_zero(self):
+        self.scene.write_text(self.xml.replace("BY", "01"), encoding="utf8")
+        self.cfg["id"].update(label_regex="Sensor_([A-Z0-9]{2})", expected=["AX", "01", "CZ"])
+        self.profile.write_text(json.dumps(self.cfg), encoding="utf8")
+        self.assertEqual(json.loads(self.call("validate"))["verified_ids"], 3)
+
+    def test_lost_mesh(self):
+        self.scene.write_text(
+            self.xml.replace("sample.udsmesh", "missing.udsmesh"), encoding="utf8"
         )
-        self.xml = f"""<DatasmithUnrealScene><Host>Revit</Host>
-            <StaticMesh name="mesh" label="Unit"><file path="sample.udsmesh"/>
-            <Material id="0" name="mat"/></StaticMesh>
-            <MaterialInstance name="mat" label="Demo_Panel"/>{actors}</DatasmithUnrealScene>"""
-        self.scene.write_text(self.xml, encoding="utf8")
+        self.call("build", "--out", "blocked", error="Missing or outside package")
+        self.assertFalse((self.root / "blocked").exists())
+
+    def test_incomplete_transfer(self):
+        self.call(
+            "build", "--out", "blocked", "--tm-edited", "edited.udatasmith", error="Supply paired"
+        )
+        self.assertFalse((self.root / "blocked").exists())
 
     def call(self, cmd, *args, scene=None, error=None):
         result = subprocess.run(
@@ -52,7 +87,8 @@ class Demo(unittest.TestCase):
             check=False,
             cwd=self.root,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
         if error:
             self.assertNotEqual(result.returncode, 0)

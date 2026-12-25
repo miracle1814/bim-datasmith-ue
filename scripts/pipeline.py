@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import shutil
 import sys
 import tempfile
@@ -91,6 +92,7 @@ def build(args, cfg, path, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("demo", help="Run the offline example without source files or an editor")
     for cmd in ("inspect", "validate", "prepare", "build", "pack"):
         s = sub.add_parser(cmd)
         s.add_argument("scene", type=Path)
@@ -104,6 +106,11 @@ def main():
             s.add_argument("--tm-edited")
             s.add_argument("--textures")
     args = parser.parse_args()
+    if args.command == "demo":
+        from demo import run_demo
+
+        print(json.dumps(run_demo(), ensure_ascii=False, indent=2))
+        return
     cfg = load_json(args.profile) if args.profile else {}
     path = args.scene.resolve()
     require(path.suffix.lower() == ".udatasmith", "Use a Datasmith scene file")
@@ -129,5 +136,14 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, KeyError, ET.ParseError, TypeError, AttributeError) as e:
+    except (
+        ValueError,
+        OSError,
+        KeyError,
+        ET.ParseError,
+        TypeError,
+        AttributeError,
+        OverflowError,
+        IndexError,
+    ) as e:
         sys.exit(f"STOP: {e}")

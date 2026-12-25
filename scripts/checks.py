@@ -33,7 +33,16 @@ def load_json(path):
         require(len(obj) == len(pairs), "Duplicate JSON key")
         return obj
 
-    return json.loads(Path(path).read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
+    def nonfinite(value):
+        raise ValueError(f"Non-finite JSON number {value}")
+
+    result = json.loads(
+        Path(path).read_text(encoding="utf-8-sig"),
+        object_pairs_hook=unique,
+        parse_constant=nonfinite,
+    )
+    require(isinstance(result, dict), "Expected a JSON object")
+    return result
 
 
 def index(nodes, key="name"):
@@ -81,24 +90,54 @@ def rows(root):
 
 
 def validate(actual, cfg):
-    rule = cfg.get("id")
-    if rule:
-        selected = [(a, re.fullmatch(rule["label_regex"], a["label"])) for a in actual]
-        selected = [(a, m) for a, m in selected if m]
-        ids = [a["data"].get(rule["key"]) for a, m in selected]
+    if "id" not in cfg:
+        return None
+    rule = cfg["id"]
+    require(
+        isinstance(rule, dict)
+        and all(isinstance(rule.get(k), str) and rule[k].strip() for k in ("key", "label_regex")),
+        "Set id.key and id.label_regex or remove id",
+    )
+    if "count" in rule:
         require(
-            len(ids) > 0 and len(ids) == rule.get("count", len(ids)),
-            f"Matched {len(ids)} actors for {rule['key']}",
+            type(rule["count"]) is int and rule["count"] > 0, "Use a positive integer for id.count"
         )
+    try:
+        pattern = re.compile(rule["label_regex"])
+    except re.error as exc:
+        raise ValueError(f"Invalid id.label_regex: {exc}") from exc
+    selected = [(a, pattern.fullmatch(a["label"])) for a in actual]
+    selected = [(a, m) for a, m in selected if m]
+    ids = [a["data"].get(rule["key"]) for a, m in selected]
+    require(
+        len(ids) > 0 and len(ids) == rule.get("count", len(ids)),
+        f"Matched {len(ids)} actors for {rule['key']}, expected {rule.get('count', 'at least one')}",
+    )
+    require(
+        all(isinstance(v, str) and v.strip() for v in ids) and len(set(ids)) == len(ids),
+        f"{rule['key']} missing or duplicated, {len(set(ids))} distinct / {len(ids)}",
+    )
+    for (a, m), value in zip(selected, ids):
         require(
-            all(ids) and len(set(ids)) == len(ids),
-            f"{rule['key']} missing or duplicated, {len(set(ids))} distinct / {len(ids)}",
+            not m.groups() or m.group(1) == value,
+            f"ID does not match label {a['label']} = {value}",
         )
-        for (a, m), value in zip(selected, ids):
-            require(
-                not m.groups() or m.group(1) == value,
-                f"ID does not match label {a['label']} = {value}",
-            )
+
+    if "expected" in rule:
+        roster = rule["expected"]
+        require(
+            isinstance(roster, list)
+            and all(isinstance(v, str) and v.strip() for v in roster)
+            and len(set(roster)) == len(roster),
+            "id.expected must contain distinct string IDs",
+        )
+        missing = set(roster) - set(ids)
+        extra = set(ids) - set(roster)
+        require(
+            not missing and not extra,
+            f"Roster mismatch: {len(missing)} missing, {len(extra)} unexpected",
+        )
+    return len(ids)
 
 
 def inspect_scene(path, cfg, verbose=True):
@@ -108,9 +147,11 @@ def inspect_scene(path, cfg, verbose=True):
     mats = index(a for a in root if a.tag in ("MaterialInstance", "UEPbrMaterial", "Material"))
     tex = index(root.findall("Texture"))
     actual = rows(root)
+    verified = validate(actual, cfg)
     ids = Counter(a["data"].get(cfg.get("id", {}).get("key", "AssetID")) for a in actual)
     ids.pop(None, None)
     stats = {
+        "verified_ids": verified,
         "host": root.findtext("Host"),
         "actors": len(actual),
         "meshes": len(meshes),
@@ -122,13 +163,10 @@ def inspect_scene(path, cfg, verbose=True):
         "unique_ids": len(ids),
         "most_reused_mesh": Counter(a["mesh"] for a in actual).most_common(1),
     }
-    if verbose:
-        print(json.dumps(stats, ensure_ascii=False))
     require(
         actual and meshes and all(a["mesh"] in meshes for a in actual),
         "Empty scene or unresolved mesh",
     )
-    validate(actual, cfg)
     for m in meshes.values():
         resource = file_at(path.parent, m.find("file").get("path"))
         require(resource.suffix.lower() == ".udsmesh", "Unsupported mesh type")
@@ -145,4 +183,6 @@ def inspect_scene(path, cfg, verbose=True):
         require(expr.get("PathName") in tex, f"Unknown texture: {expr.attrib}")
     if not cfg.get("id") and ids:
         require(len(ids) == sum(ids.values()), "Duplicate AssetID values")
+    if verbose:
+        print(json.dumps(stats, ensure_ascii=False))
     return root, actual
