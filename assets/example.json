@@ -1,0 +1,20 @@
+{
+  "uv_unit_m": 1.0,
+  "id": {"key": "AssetID", "label_regex": "Sensor_([A-Z]{2})", "count": 3},
+  "materials": {
+    "Demo_Panel": {
+      "label": "M_Panel",
+      "color": "2E6171",
+      "metallic": 0.1,
+      "roughness": 0.36,
+      "size_m": 0.4
+    },
+    "Demo_Floor": {
+      "label": "M_Tile",
+      "color": "C6B69F",
+      "metallic": 0,
+      "roughness": 0.55,
+      "size_m": 0.8
+    }
+  }
+}

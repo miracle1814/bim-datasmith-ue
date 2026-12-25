@@ -1,0 +1,4 @@
+interface:
+  display_name: "BIM Datasmith UE"
+  short_description: "Audit BIM IDs, build PBR and verify UE imports"
+  default_prompt: "使用 $bim-datasmith-ue 只读检查我的 Datasmith 场景，核对材质、资源和构件编号，并建议下一步。"
